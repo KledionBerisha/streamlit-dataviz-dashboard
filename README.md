@@ -5,7 +5,7 @@ which columns are numeric, categorical or dates, then builds the visualizations 
 Kaggle's [Data Visualization](https://www.kaggle.com/learn/data-visualization) course
 (seaborn) automatically.
 
-**Live app:** _add your Streamlit Cloud link here_
+**Live app:** https://kledionberisha-dataviz-dashboard.streamlit.app/
 
 ## Features
 
@@ -58,13 +58,6 @@ python -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
 streamlit run app.py
 ```
-
-## Deploy on Streamlit Community Cloud
-
-1. Push this repo to GitHub (public).
-2. Go to [share.streamlit.io](https://share.streamlit.io), sign in with GitHub.
-3. **Create app → Deploy a public app from GitHub**: repository `KledionBerisha/streamlit-dataviz-dashboard`, branch `main`, main file `app.py`.
-4. (Optional) set a custom URL, e.g. `kledion-dataviz.streamlit.app`, then **Deploy**.
 
 ## Tech
 
