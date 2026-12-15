@@ -1,10 +1,4 @@
-"""Automate & Visualize Your Data — Streamlit dashboard.
-
-Upload any CSV (or pick a bundled sample) and the app profiles the columns
-automatically and renders the chart types from Kaggle's Data Visualization
-course (seaborn): line, bar, heatmap, scatter, regplot, lmplot, swarmplot,
-histplot, kdeplot and jointplot.
-"""
+"""Upload a CSV and get the charts from Kaggle's Data Visualization course."""
 
 from __future__ import annotations
 
@@ -18,13 +12,7 @@ import pandas as pd
 import seaborn as sns
 import streamlit as st
 
-# --------------------------------------------------------------------------
-# Config
-# --------------------------------------------------------------------------
 DATA_DIR = Path(__file__).parent / "data"
-# Friendly names for the bundled files (Kaggle "data-for-datavis" + seaborn flights),
-# in the order they appear in the picker. Any other CSV dropped into data/ is
-# listed after these under its file name.
 SAMPLE_LABELS = {
     "insurance.csv": "Medical insurance costs",
     "spotify.csv": "Spotify daily streams of top songs (2017–18)",
@@ -45,18 +33,16 @@ SAMPLE_LABELS = {
 
 
 def discover_samples() -> dict[str, str]:
-    """Map picker label -> file name for every CSV in data/."""
     files = {p.name for p in DATA_DIR.glob("*.csv")}
     ordered = [f for f in SAMPLE_LABELS if f in files] + sorted(files - SAMPLE_LABELS.keys())
     return {(f"{SAMPLE_LABELS[f]} ({f})" if f in SAMPLE_LABELS else f): f for f in ordered}
 
 
 SAMPLES = discover_samples()
-MAX_CATEGORIES = 12        # max distinct values for a column to count as categorical
-MAX_HUE_GROUPS = 3         # hue groups shown in point charts before folding to "Other"
-MAX_LABEL_ROWS = 40       # max rows/values for a column to be used as bar or heatmap labels
-SWARM_SAMPLE = 800         # swarmplot gets slow and unreadable beyond this
-# Validated categorical order (blue, orange, aqua, yellow, magenta, green, violet, red)
+MAX_CATEGORIES = 12
+MAX_HUE_GROUPS = 3
+MAX_LABEL_ROWS = 40
+SWARM_SAMPLE = 800
 PALETTE = ["#257de0", "#f47230", "#00b894", "#f2a600",
            "#ee7fac", "#008a17", "#6a4ce2", "#ec4647"]
 OTHER_COLOR = "#9c9c9c"
@@ -68,25 +54,21 @@ sns.set_theme(style="whitegrid", palette=PALETTE,
                   "axes.titleweight": "bold", "figure.dpi": 110})
 
 
-# --------------------------------------------------------------------------
-# Data loading & profiling
-# --------------------------------------------------------------------------
 @st.cache_data(show_spinner=False)
 def load_csv(raw: bytes, sep: str | None) -> pd.DataFrame:
-    """Read CSV bytes, sniffing the delimiter, then auto-parse date-like columns."""
     df = pd.read_csv(BytesIO(raw), sep=sep, engine="python",
                      encoding_errors="replace")
     df.columns = [str(c).strip() for c in df.columns]
     for col in df.columns:
         if pd.api.types.is_object_dtype(df[col]) or pd.api.types.is_string_dtype(df[col]):
             sample = df[col].dropna().astype(str).str.strip().head(50)
-            # European decimals: "1200,5" -> 1200.5
+            # decimal commas, e.g. 1200,5
             if not sample.empty and sample.str.fullmatch(r"-?\d+(,\d+)?").all():
                 df[col] = pd.to_numeric(df[col].astype(str).str.strip()
                                         .str.replace(",", ".", regex=False),
                                         errors="coerce")
                 continue
-            # dates must contain digits ("Jan" alone is a category, not a date)
+            # month names like "Jan" stay as text
             if (sample.empty or sample.str.fullmatch(r"-?\d+(\.\d+)?").all()
                     or not sample.str.contains(r"\d").all()):
                 continue
@@ -97,29 +79,24 @@ def load_csv(raw: bytes, sep: str | None) -> pd.DataFrame:
 
 
 def profile(df: pd.DataFrame) -> dict[str, list[str]]:
-    """Split columns into numeric / categorical / datetime (row-ID columns are skipped)."""
     ids = {c for c in df.columns
            if c.lower() == "id" and df[c].nunique() == len(df)}
     dt = [c for c in df.columns if pd.api.types.is_datetime64_any_dtype(df[c])]
     num = [c for c in df.select_dtypes("number").columns if c not in dt and c not in ids]
     cat = [c for c in df.columns
            if c not in dt and c not in ids
-           # numeric columns count only if their values repeat (not one value per row)
            and (c not in num or df[c].nunique() <= min(MAX_CATEGORIES, len(df) // 2))
            and 1 < df[c].nunique() <= MAX_CATEGORIES]
-    # numeric columns with few distinct values (e.g. "children") are both
     return {"numeric": num, "categorical": cat, "datetime": dt}
 
 
 def fold_groups(s: pd.Series, keep: int = MAX_HUE_GROUPS) -> pd.Series:
-    """Keep the `keep` most frequent groups; fold the rest into 'Other'."""
     s = s.astype(str)
     top = s.value_counts().index[:keep]
     return s.where(s.isin(top), "Other")
 
 
 def hue_palette(values: pd.Series) -> dict[str, str]:
-    """Color follows the entity (fixed slot order), 'Other' is gray."""
     groups = [g for g in sorted(values.unique()) if g != "Other"]
     pal = {g: PALETTE[i % len(PALETTE)] for i, g in enumerate(groups)}
     if "Other" in set(values):
@@ -128,7 +105,6 @@ def hue_palette(values: pd.Series) -> dict[str, str]:
 
 
 def best_category(df: pd.DataFrame, cats: list[str], target: str) -> str | None:
-    """Category whose group means differ most for `target` (spread / std)."""
     std = df[target].std()
     scores = {}
     for c in cats:
@@ -141,10 +117,9 @@ def best_category(df: pd.DataFrame, cats: list[str], target: str) -> str | None:
 
 @contextmanager
 def safe(what: str):
-    """Show a warning instead of crashing the page when one chart can't be drawn."""
     try:
         yield
-    except Exception as exc:  # noqa: BLE001 — any plotting error on unknown data
+    except Exception as exc:
         plt.close("all")
         st.warning(f"Could not draw {what} for this data: {exc}")
 
@@ -155,7 +130,6 @@ def show(fig) -> None:
 
 
 def uniq(items: list[str]) -> list[str]:
-    """Drop duplicate column names while keeping order."""
     return list(dict.fromkeys(items))
 
 
@@ -163,9 +137,6 @@ def none_opt(cols: list[str]) -> list[str]:
     return ["(none)"] + cols
 
 
-# --------------------------------------------------------------------------
-# Sidebar — data source
-# --------------------------------------------------------------------------
 st.sidebar.title("📊 Data source")
 uploaded = st.sidebar.file_uploader("Upload a CSV file", type=["csv", "txt"])
 sample_name = st.sidebar.selectbox("…or use a sample dataset", list(SAMPLES),
@@ -180,7 +151,7 @@ try:
     else:
         df = load_csv((DATA_DIR / SAMPLES[sample_name]).read_bytes(), sep)
         source = SAMPLES[sample_name]
-except Exception as exc:  # noqa: BLE001 — show any parse error to the user
+except Exception as exc:
     st.error(f"Could not read the CSV: {exc}")
     st.stop()
 
@@ -190,7 +161,6 @@ if df.empty or df.shape[1] < 1:
 
 cols = profile(df)
 
-# Optional row filter on one categorical column
 st.sidebar.divider()
 st.sidebar.subheader("Filter")
 filter_col = st.sidebar.selectbox("Filter by column", none_opt(cols["categorical"]))
@@ -206,9 +176,6 @@ st.sidebar.divider()
 st.sidebar.download_button("⬇️ Download current data (CSV)",
                            df.to_csv(index=False).encode(), file_name="data.csv")
 
-# --------------------------------------------------------------------------
-# Header & KPIs
-# --------------------------------------------------------------------------
 st.title("Automate & Visualize Your Data")
 st.caption(f"Source: **{source}** · charts follow the Kaggle *Data Visualization* course (seaborn)")
 
@@ -222,11 +189,9 @@ k4.metric("Missing cells", f"{int(df.isna().sum().sum()):,}")
 tabs = st.tabs(["⚡ Auto dashboard", "🔎 Overview", "📈 Trends", "📊 Relationships",
                 "📉 Distributions", "🧩 Categories", "🔥 Heatmap"])
 num, cat, dts = cols["numeric"], cols["categorical"], cols["datetime"]
-TARGET = num[-1] if num else None                      # usually the outcome column
+TARGET = num[-1] if num else None
 BEST_CAT = best_category(df, cat, TARGET) if TARGET else None
-# Row-label columns of "wide" tables, e.g. Month in flight_delays.csv or Platform in
-# ign_scores.csv: the first column when it has one distinct value per row (short tables
-# only), plus any text column with too many values to count as a category.
+# row labels for wide tables like flight_delays (Month) or ign_scores (Platform)
 first = df.columns[0]
 LABELS = uniq(([first] if first not in dts and len(df) <= MAX_LABEL_ROWS
                and df[first].nunique() == len(df) else [])
@@ -234,9 +199,6 @@ LABELS = uniq(([first] if first not in dts and len(df) <= MAX_LABEL_ROWS
                  and df[c].nunique() <= MAX_LABEL_ROWS])
 
 
-# --------------------------------------------------------------------------
-# 1. Auto dashboard — generated with no input from the user
-# --------------------------------------------------------------------------
 with tabs[0], safe("the auto dashboard"):
     st.subheader("Automatically generated charts")
     st.caption("Picked from the column types the app detected. Use the other tabs to choose columns yourself.")
@@ -316,9 +278,6 @@ with tabs[0], safe("the auto dashboard"):
                 show(fn())
 
 
-# --------------------------------------------------------------------------
-# 2. Overview
-# --------------------------------------------------------------------------
 with tabs[1], safe("the overview"):
     st.subheader("Data preview")
     st.dataframe(df.head(100), width="stretch")
@@ -342,9 +301,6 @@ with tabs[1], safe("the overview"):
             st.info("No numeric columns.")
 
 
-# --------------------------------------------------------------------------
-# 3. Trends — line chart
-# --------------------------------------------------------------------------
 with tabs[2], safe("the line chart"):
     st.subheader("Line chart")
     if not num:
@@ -375,9 +331,6 @@ with tabs[2], safe("the line chart"):
             show(fig)
 
 
-# --------------------------------------------------------------------------
-# 4. Relationships — scatter, regplot, lmplot
-# --------------------------------------------------------------------------
 with tabs[3], safe("the scatter plots"):
     st.subheader("Scatter plots")
     if len(num) < 2:
@@ -426,9 +379,6 @@ with tabs[3], safe("the scatter plots"):
             show(g.figure)
 
 
-# --------------------------------------------------------------------------
-# 5. Distributions — histplot, kdeplot, jointplot
-# --------------------------------------------------------------------------
 with tabs[4], safe("the distributions"):
     st.subheader("Distributions")
     if not num:
@@ -468,7 +418,7 @@ with tabs[4], safe("the distributions"):
                 jd = df[[jx, jy]].dropna()
                 if len(jd) > 3000:
                     jd = jd.sample(3000, random_state=0)
-                try:  # KDE fails on tiny or constant data
+                try:
                     g = sns.jointplot(data=jd, x=jx, y=jy, kind="kde", fill=True,
                                       cmap="Blues", color=PALETTE[0], height=5.5)
                     show(g.figure)
@@ -481,9 +431,6 @@ with tabs[4], safe("the distributions"):
                 st.caption("Pick two different columns.")
 
 
-# --------------------------------------------------------------------------
-# 6. Categories — bar chart, swarmplot
-# --------------------------------------------------------------------------
 with tabs[5], safe("the bar chart"):
     st.subheader("Bar chart & swarm plot")
     bar_cats = uniq(cat + LABELS)
@@ -531,16 +478,12 @@ with tabs[5], safe("the bar chart"):
             show(fig)
 
 
-# --------------------------------------------------------------------------
-# 7. Heatmap — correlation, pivot or the table as-is
-# --------------------------------------------------------------------------
 with tabs[6], safe("the heatmap"):
     st.subheader("Heatmap")
     modes = ["Correlation matrix", "Pivot table", "Table as-is"]
     mode = st.radio("Heatmap of", modes, horizontal=True, key="hm_m",
                     index=2 if LABELS and len(num) >= 2 and len(df) <= MAX_LABEL_ROWS else 0)
     if mode == "Table as-is":
-        # The course's sns.heatmap(data=flight_data, annot=True): rows = labels, cells = values
         c1, c2 = st.columns([1, 3])
         idx = c1.selectbox("Row labels", LABELS + ["(row number)"], key="hm_i")
         vals = c2.multiselect("Columns", [c for c in num if c != idx],
@@ -576,7 +519,7 @@ with tabs[6], safe("the heatmap"):
     else:
         grid_cols = cat + [c for c in df.columns
                            if c not in cat and c not in num and df[c].nunique() <= 40]
-        if dts:  # offer year/month breakdowns for date columns
+        if dts:
             for c in dts:
                 df[f"{c} (year)"] = df[c].dt.year
                 df[f"{c} (month)"] = df[c].dt.month
