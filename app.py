@@ -8,10 +8,12 @@ histplot, kdeplot and jointplot.
 
 from __future__ import annotations
 
+from contextlib import contextmanager
 from io import BytesIO
 from pathlib import Path
 
 import matplotlib.pyplot as plt
+import numpy as np
 import pandas as pd
 import seaborn as sns
 import streamlit as st
@@ -52,6 +54,7 @@ def discover_samples() -> dict[str, str]:
 SAMPLES = discover_samples()
 MAX_CATEGORIES = 12        # max distinct values for a column to count as categorical
 MAX_HUE_GROUPS = 3         # hue groups shown in point charts before folding to "Other"
+MAX_LABEL_ROWS = 40       # max rows/values for a column to be used as bar or heatmap labels
 SWARM_SAMPLE = 800         # swarmplot gets slow and unreadable beyond this
 # Validated categorical order (blue, orange, aqua, yellow, magenta, green, violet, red)
 PALETTE = ["#257de0", "#f47230", "#00b894", "#f2a600",
@@ -136,6 +139,16 @@ def best_category(df: pd.DataFrame, cats: list[str], target: str) -> str | None:
     return max(scores, key=scores.get) if scores else None
 
 
+@contextmanager
+def safe(what: str):
+    """Show a warning instead of crashing the page when one chart can't be drawn."""
+    try:
+        yield
+    except Exception as exc:  # noqa: BLE001 — any plotting error on unknown data
+        plt.close("all")
+        st.warning(f"Could not draw {what} for this data: {exc}")
+
+
 def show(fig) -> None:
     st.pyplot(fig, width="stretch")
     plt.close(fig)
@@ -211,12 +224,20 @@ tabs = st.tabs(["⚡ Auto dashboard", "🔎 Overview", "📈 Trends", "📊 Rela
 num, cat, dts = cols["numeric"], cols["categorical"], cols["datetime"]
 TARGET = num[-1] if num else None                      # usually the outcome column
 BEST_CAT = best_category(df, cat, TARGET) if TARGET else None
+# Row-label columns of "wide" tables, e.g. Month in flight_delays.csv or Platform in
+# ign_scores.csv: the first column when it has one distinct value per row (short tables
+# only), plus any text column with too many values to count as a category.
+first = df.columns[0]
+LABELS = uniq(([first] if first not in dts and len(df) <= MAX_LABEL_ROWS
+               and df[first].nunique() == len(df) else [])
+              + [c for c in df.columns if c not in num + dts + cat
+                 and df[c].nunique() <= MAX_LABEL_ROWS])
 
 
 # --------------------------------------------------------------------------
 # 1. Auto dashboard — generated with no input from the user
 # --------------------------------------------------------------------------
-with tabs[0]:
+with tabs[0], safe("the auto dashboard"):
     st.subheader("Automatically generated charts")
     st.caption("Picked from the column types the app detected. Use the other tabs to choose columns yourself.")
     auto = []
@@ -240,7 +261,7 @@ with tabs[0]:
         corr = df[num].corr(numeric_only=True).abs()
         pairs = corr.where(~pd.DataFrame(
             [[i >= j for j in range(len(num))] for i in range(len(num))],
-            index=num, columns=num)).stack()
+            index=num, columns=num)).stack().dropna()
         if not pairs.empty:
             x_, y_ = pairs.idxmax()
 
@@ -291,14 +312,14 @@ with tabs[0]:
     for i in range(0, len(auto), 2):
         c1, c2 = st.columns(2)
         for slot, fn in zip((c1, c2), auto[i:i + 2]):
-            with slot:
+            with slot, safe("this chart"):
                 show(fn())
 
 
 # --------------------------------------------------------------------------
 # 2. Overview
 # --------------------------------------------------------------------------
-with tabs[1]:
+with tabs[1], safe("the overview"):
     st.subheader("Data preview")
     st.dataframe(df.head(100), width="stretch")
     c1, c2 = st.columns(2)
@@ -324,7 +345,7 @@ with tabs[1]:
 # --------------------------------------------------------------------------
 # 3. Trends — line chart
 # --------------------------------------------------------------------------
-with tabs[2]:
+with tabs[2], safe("the line chart"):
     st.subheader("Line chart")
     if not num:
         st.info("A line chart needs at least one numeric column.")
@@ -357,7 +378,7 @@ with tabs[2]:
 # --------------------------------------------------------------------------
 # 4. Relationships — scatter, regplot, lmplot
 # --------------------------------------------------------------------------
-with tabs[3]:
+with tabs[3], safe("the scatter plots"):
     st.subheader("Scatter plots")
     if len(num) < 2:
         st.info("Scatter plots need at least two numeric columns.")
@@ -408,7 +429,7 @@ with tabs[3]:
 # --------------------------------------------------------------------------
 # 5. Distributions — histplot, kdeplot, jointplot
 # --------------------------------------------------------------------------
-with tabs[4]:
+with tabs[4], safe("the distributions"):
     st.subheader("Distributions")
     if not num:
         st.info("Distributions need at least one numeric column.")
@@ -447,9 +468,15 @@ with tabs[4]:
                 jd = df[[jx, jy]].dropna()
                 if len(jd) > 3000:
                     jd = jd.sample(3000, random_state=0)
-                g = sns.jointplot(data=jd, x=jx, y=jy, kind="kde", fill=True,
-                                  cmap="Blues", color=PALETTE[0], height=5.5)
-                show(g.figure)
+                try:  # KDE fails on tiny or constant data
+                    g = sns.jointplot(data=jd, x=jx, y=jy, kind="kde", fill=True,
+                                      cmap="Blues", color=PALETTE[0], height=5.5)
+                    show(g.figure)
+                except (ValueError, np.linalg.LinAlgError):
+                    plt.close("all")
+                    st.info("Not enough varied data for a 2D KDE. Showing points instead.")
+                    g = sns.jointplot(data=jd, x=jx, y=jy, color=PALETTE[0], height=5.5)
+                    show(g.figure)
             else:
                 st.caption("Pick two different columns.")
 
@@ -457,14 +484,15 @@ with tabs[4]:
 # --------------------------------------------------------------------------
 # 6. Categories — bar chart, swarmplot
 # --------------------------------------------------------------------------
-with tabs[5]:
+with tabs[5], safe("the bar chart"):
     st.subheader("Bar chart & swarm plot")
-    if not cat or not num:
-        st.info("Needs one categorical column (≤ 12 distinct values) and one numeric column.")
+    bar_cats = uniq(cat + LABELS)
+    if not bar_cats or not num:
+        st.info("Needs one categorical or label column and one numeric column.")
     else:
         c1, c2, c3 = st.columns(3)
-        cx = c1.selectbox("Category", cat, key="ct_x",
-                          index=cat.index(BEST_CAT) if BEST_CAT in cat else 0)
+        cx = c1.selectbox("Category", bar_cats, key="ct_x",
+                          index=bar_cats.index(BEST_CAT) if BEST_CAT in bar_cats else 0)
         v_opts = [c for c in num if c != cx] or num
         vy = c2.selectbox("Value", v_opts, key="ct_y",
                           index=v_opts.index(TARGET) if TARGET in v_opts else 0)
@@ -472,7 +500,7 @@ with tabs[5]:
 
         if vy == cx:
             st.info("Pick a value column different from the category.")
-    if cat and num and vy != cx:
+    if bar_cats and num and vy != cx:
         d = df[[cx, vy]].dropna()
         if agg == "count":
             s = d[cx].astype(str).value_counts()
@@ -489,25 +517,50 @@ with tabs[5]:
         ax.tick_params(axis="x", rotation=30 if len(s) > 5 else 0)
         show(fig)
 
-        sd = d if len(d) <= SWARM_SAMPLE else d.sample(SWARM_SAMPLE, random_state=0)
-        if len(d) > SWARM_SAMPLE:
-            st.caption(f"Swarm plot shows a random sample of {SWARM_SAMPLE} rows.")
-        sd = sd.assign(**{cx: sd[cx].astype(str)})
-        fig, ax = plt.subplots(figsize=(11, 4.2))
-        sns.swarmplot(data=sd, x=cx, y=vy, ax=ax, size=3, color=PALETTE[0])
-        ax.set_title(f"{vy} for each {cx} (swarm plot)")
-        ax.tick_params(axis="x", rotation=30 if sd[cx].nunique() > 5 else 0)
-        show(fig)
+        if d[cx].nunique() == len(d):
+            st.caption(f"Each {cx} has a single row, so there is no swarm plot to draw.")
+        else:
+            sd = d if len(d) <= SWARM_SAMPLE else d.sample(SWARM_SAMPLE, random_state=0)
+            if len(d) > SWARM_SAMPLE:
+                st.caption(f"Swarm plot shows a random sample of {SWARM_SAMPLE} rows.")
+            sd = sd.assign(**{cx: sd[cx].astype(str)})
+            fig, ax = plt.subplots(figsize=(11, 4.2))
+            sns.swarmplot(data=sd, x=cx, y=vy, ax=ax, size=3, color=PALETTE[0])
+            ax.set_title(f"{vy} for each {cx} (swarm plot)")
+            ax.tick_params(axis="x", rotation=30 if sd[cx].nunique() > 5 else 0)
+            show(fig)
 
 
 # --------------------------------------------------------------------------
-# 7. Heatmap — correlation or pivot
+# 7. Heatmap — correlation, pivot or the table as-is
 # --------------------------------------------------------------------------
-with tabs[6]:
+with tabs[6], safe("the heatmap"):
     st.subheader("Heatmap")
-    mode = st.radio("Heatmap of", ["Correlation matrix", "Pivot table"],
-                    horizontal=True, key="hm_m")
-    if mode == "Correlation matrix":
+    modes = ["Correlation matrix", "Pivot table", "Table as-is"]
+    mode = st.radio("Heatmap of", modes, horizontal=True, key="hm_m",
+                    index=2 if LABELS and len(num) >= 2 and len(df) <= MAX_LABEL_ROWS else 0)
+    if mode == "Table as-is":
+        # The course's sns.heatmap(data=flight_data, annot=True): rows = labels, cells = values
+        c1, c2 = st.columns([1, 3])
+        idx = c1.selectbox("Row labels", LABELS + ["(row number)"], key="hm_i")
+        vals = c2.multiselect("Columns", [c for c in num if c != idx],
+                              default=[c for c in num if c != idx][:20], key="hm_vals")
+        if not vals:
+            st.info("Pick at least one numeric column.")
+        else:
+            t = df[vals] if idx == "(row number)" else df.set_index(idx)[vals]
+            if len(t) > MAX_LABEL_ROWS:
+                st.caption(f"Showing the first {MAX_LABEL_ROWS} of {len(t):,} rows.")
+                t = t.head(MAX_LABEL_ROWS)
+            fig, ax = plt.subplots(figsize=(min(1.5 + 0.9 * t.shape[1], 16),
+                                            min(1.5 + 0.4 * t.shape[0], 14)))
+            sns.heatmap(t, annot=t.size <= 300,
+                        fmt=",.0f" if t.abs().max().max() >= 100 else ".1f",
+                        cmap="Blues", linewidths=1, linecolor="white", ax=ax)
+            ax.set_title(f"{', '.join(vals) if len(vals) <= 3 else f'{len(vals)} columns'}"
+                         f" by {idx}")
+            show(fig)
+    elif mode == "Correlation matrix":
         if len(num) < 2:
             st.info("Needs at least two numeric columns.")
         else:

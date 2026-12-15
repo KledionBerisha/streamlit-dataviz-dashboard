@@ -16,11 +16,13 @@ Kaggle's [Data Visualization](https://www.kaggle.com/learn/data-visualization) c
 | 📈 Trends | `lineplot`, one or more series, optional split by category | Line Charts |
 | 📊 Relationships | `scatterplot` (colored by category), `regplot`, `lmplot` | Scatter Plots |
 | 📉 Distributions | `histplot`, `kdeplot`, 2D KDE `jointplot` | Distributions |
-| 🧩 Categories | `barplot` (mean/median/sum/count), `swarmplot` | Bar Charts, Scatter Plots |
-| 🔥 Heatmap | `heatmap` of the correlation matrix or any pivot table | Bar Charts and Heatmaps |
+| 🧩 Categories | `barplot` (mean/median/sum/count) by a category or row label (e.g. `Month`, `Platform`), `swarmplot` | Bar Charts, Scatter Plots |
+| 🔥 Heatmap | `heatmap` of the table as-is (like `sns.heatmap(flight_data, annot=True)`), the correlation matrix, or any pivot table | Bar Charts and Heatmaps |
 
 Also: delimiter auto-detection (`,` `;` tab `|`), European decimal commas, automatic date
 parsing, a sidebar filter on any categorical column, and a download of the filtered data.
+If one chart can't be drawn for an uploaded file, the app shows a warning for that chart
+and keeps the rest of the dashboard working.
 
 ## Sample data (for testing)
 
@@ -34,8 +36,8 @@ plus seaborn's `flights.csv`:
 | `spotify.csv` | 366 | line chart (daily streams per song) |
 | `museum_visitors.csv` | 59 | line chart |
 | `fifa.csv` | 286 | line chart (rankings over time) |
-| `flight_delays.csv` | 12 | line chart by month, correlation heatmap |
-| `ign_scores.csv` | 21 | correlation heatmap between genres |
+| `flight_delays.csv` | 12 | bar chart by month, heatmap of the table, line chart |
+| `ign_scores.csv` | 21 | heatmap of platform × genre, bar chart by platform |
 | `candy.csv` | 83 | scatter, regplot, lmplot, swarm |
 | `iris.csv` (+ `iris_setosa/versicolor/virginica.csv`) | 150 | histplot, kdeplot, jointplot |
 | `cancer.csv` (+ `cancer_b.csv`, `cancer_m.csv`) | 569 | histplot, kdeplot by diagnosis |
